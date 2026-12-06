@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapa Misional · En vivo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--navy:#1F3A5F;--deep:#142a47;--gold:#B8893A;--cream:#F4EFE6}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--deep);color:#fff;font:16px/1.45 Figtree,system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+header{display:flex;align-items:center;gap:24px;padding:14px 28px;background:var(--navy);border-bottom:3px solid var(--gold)}
+header h1{margin:0;font-size:clamp(20px,2.2vw,34px);font-weight:800;line-height:1.1}
+header .verse{color:#e9dcc3;font-size:clamp(13px,1.2vw,18px);font-style:italic}
+.stats{margin-left:auto;display:flex;gap:28px;text-align:right}
+.stats b{display:block;font-size:clamp(26px,3vw,46px);line-height:1;color:var(--gold)}
+.stats span{font-size:13px;color:#cfd8e3}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) clamp(280px,27vw,440px);min-height:0}
+#map{height:100%;background:#dfe6ee}
+aside{background:var(--cream);color:#1d232b;display:flex;flex-direction:column;min-height:0}
+aside h2{margin:0;padding:16px 20px 10px;font-size:20px;color:var(--navy)}
+#board{overflow:hidden;flex:1;position:relative;padding:0 16px}
+#track{display:flex;flex-direction:column;gap:12px;padding-bottom:16px}
+.card{background:#fff;border-radius:14px;padding:14px;box-shadow:0 2px 10px rgba(31,58,95,.12);display:grid;grid-template-columns:54px 1fr;gap:12px;align-items:start}
+.card img,.mk img{width:100%!important;height:100%!important;aspect-ratio:1;border-radius:50%;object-fit:cover;display:block}
+.card img{height:auto!important}
+.card img{border:3px solid var(--gold)}
+.card .n{font-weight:800;color:var(--navy)}
+.card .m{font-size:13px;color:#6a6a6a}
+.card q{display:block;margin-top:6px;font-size:15px;line-height:1.4}
+.card.new{animation:glow 2.4s ease-out}
+@keyframes glow{0%{box-shadow:0 0 0 6px var(--gold)}100%{box-shadow:0 2px 10px rgba(31,58,95,.12)}}
+.empty{padding:20px;color:#6a6a6a}
+.mk{width:46px;height:46px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);background:var(--gold);overflow:hidden}
+.mk.new{animation:pop 1.4s ease-out}
+@keyframes pop{0%{transform:scale(2.2)}60%{transform:scale(.9)}100%{transform:scale(1)}}
+.qr{position:absolute;left:18px;bottom:18px;z-index:500;background:#fff;color:var(--navy);border-radius:14px;padding:12px 12px 8px;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.25);font-weight:700;font-size:14px}
+.qr #qr img,.qr #qr canvas{display:block;width:132px;height:132px}
+.leaflet-popup-content{font:15px/1.4 Figtree,sans-serif;margin:12px 14px}
+.toast{position:absolute;right:18px;top:18px;z-index:600;background:var(--navy);border:2px solid var(--gold);border-radius:12px;padding:10px 16px;font-weight:600;opacity:0;transform:translateY(-8px);transition:.4s}
+.toast.on{opacity:1;transform:none}
+.mapbox{position:relative;min-height:0}
+@media(max-width:800px){.wrap{grid-template-columns:1fr;grid-template-rows:60vh auto}body{overflow:auto}.qr{display:none}}
+@media(prefers-reduced-motion:reduce){.card.new,.mk.new{animation:none}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Así llevamos Su luz al mundo</h1>
+    <div class="verse">“Así brille vuestra luz delante de los hombres” · Mateo 5:16</div>
+  </div>
+  <div class="stats">
+    <div><b id="nMis">0</b><span>misioneros</span></div>
+    <div><b id="nLug">0</b><span>lugares</span></div>
+  </div>
+</header>
+<div class="wrap">
+  <div class="mapbox">
+    <div id="map"></div>
+    <div class="qr"><div id="qr"></div>Pon tu punto</div>
+    <div class="toast" id="toast"></div>
+  </div>
+  <aside>
+    <h2>Lo que significó mi misión</h2>
+    <div id="board"><div id="track"><p class="empty">Esperando a los primeros misioneros…</p></div></div>
+  </aside>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="config.js"></script>
+<script>
+{
+const C = window.MAPA_CONFIG;
+const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const photo = p => p ? sb.storage.from(C.BUCKET).getPublicUrl(p).data.publicUrl : '';
+const seen = new Map();
+
+try { new QRCode($('qr'), {text: new URL('./', location.href).href, width: 264, height: 264, colorDark: '#1F3A5F'}); } catch (e) {}
+
+const map = L.map('map', {zoomControl: false, worldCopyJump: true}).setView([15, -30], 2);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 18, attribution: '&copy; OpenStreetMap'
+}).addTo(map);
+
+function addMarker(r, fresh) {
+  const icon = L.divIcon({className: '', iconSize: [46, 46], iconAnchor: [23, 23],
+    html: `<div class="mk${fresh ? ' new' : ''}">${r.foto_path ? `<img src="${esc(photo(r.foto_path))}" alt="">` : ''}</div>`});
+  L.marker([r.lat, r.lng], {icon}).addTo(map)
+    .bindPopup(`<b>${esc(r.nombre)}</b><br>${esc(r.mision)}${r.frase ? `<br><i>“${esc(r.frase)}”</i>` : ''}`);
+}
+function cardHTML(r, fresh) {
+  return `<div class="card${fresh ? ' new' : ''}">${r.foto_path ? `<img src="${esc(photo(r.foto_path))}" alt="">` : '<div></div>'}
+    <div><div class="n">${esc(r.nombre)}</div><div class="m">${esc(r.mision)}${r.lugar ? ' · ' + esc(r.lugar) : ''}</div>
+    ${r.frase ? `<q>${esc(r.frase)}</q>` : ''}</div></div>`;
+}
+function stats() {
+  $('nMis').textContent = seen.size;
+  const places = new Set([...seen.values()].map(r => (r.lugar || `${r.lat.toFixed(1)},${r.lng.toFixed(1)}`).toLowerCase()));
+  $('nLug').textContent = places.size;
+}
+function add(r, fresh) {
+  if (!r || seen.has(r.id)) return;
+  seen.set(r.id, r);
+  addMarker(r, fresh);
+  const t = $('track'); t.querySelector('.empty')?.remove();
+  t.insertAdjacentHTML('afterbegin', cardHTML(r, fresh));
+  stats();
+  if (fresh) {
+    $('toast').textContent = `¡${r.nombre} sirvió en ${r.lugar || r.mision}!`;
+    $('toast').classList.add('on'); clearTimeout(add.t); add.t = setTimeout(() => $('toast').classList.remove('on'), 5000);
+  }
+}
+function fit() {
+  const pts = [...seen.values()].map(r => [r.lat, r.lng]);
+  if (pts.length > 1) map.fitBounds(pts, {padding: [70, 70], maxZoom: 5});
+  else if (pts.length === 1) map.setView(pts[0], 4);
+}
+
+async function load(fresh) {
+  const {data, error} = await sb.from(C.TABLA).select('*').order('created_at', {ascending: true});
+  if (error) { console.error(error); return; }
+  const before = seen.size;
+  data.forEach(r => add(r, fresh && before > 0));
+  if (!before && data.length) fit();
+}
+load(false);
+
+// En vivo: escucha nuevos registros; si se corta, vuelve a pedir cada 20 s
+sb.channel('mapa').on('postgres_changes', {event: 'INSERT', schema: 'public', table: C.TABLA},
+  p => { add(p.new, true); }).subscribe();
+setInterval(() => load(true), 20000);
+
+// Desplazamiento lento del tablero
+const board = $('board'); let y = 0, dir = 1;
+setInterval(() => {
+  const max = $('track').scrollHeight - board.clientHeight;
+  if (max <= 0) { y = 0; $('track').style.transform = ''; return; }
+  y += dir * 0.6; if (y >= max + 40) dir = -1; if (y <= -40) dir = 1;
+  $('track').style.transform = `translateY(${-Math.max(0, Math.min(y, max))}px)`;
+}, 40);
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'f') document.documentElement.requestFullscreen?.();
+  if (e.key === 'r') fit();
+});
+}
+</script>
+</body>
+</html>
