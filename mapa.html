@@ -39,6 +39,7 @@ aside h2{margin:0;padding:16px 20px 10px;font-size:20px;color:var(--navy)}
 @keyframes pop{0%{transform:scale(2.2)}60%{transform:scale(.9)}100%{transform:scale(1)}}
 .qr{position:absolute;left:18px;bottom:18px;z-index:500;background:#fff;color:var(--navy);border-radius:14px;padding:12px 12px 8px;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.25);font-weight:700;font-size:14px}
 .qr #qr img,.qr #qr canvas{display:block;width:132px;height:132px}
+.leaflet-control-zoom{margin:18px!important}
 .leaflet-popup-content{font:15px/1.4 Figtree,sans-serif;margin:12px 14px}
 .toast{position:absolute;right:18px;top:18px;z-index:600;background:var(--navy);border:2px solid var(--gold);border-radius:12px;padding:10px 16px;font-weight:600;opacity:0;transform:translateY(-8px);transition:.4s}
 .toast.on{opacity:1;transform:none}
@@ -85,7 +86,27 @@ const seen = new Map();
 
 try { new QRCode($('qr'), {text: new URL('./', location.href).href, width: 264, height: 264, colorDark: '#1F3A5F'}); } catch (e) {}
 
-const map = L.map('map', {zoomControl: false, worldCopyJump: true}).setView([15, -30], 2);
+const WORLD = L.latLngBounds([[-58, -170], [78, 190]]);
+const map = L.map('map', {zoomControl: true, zoomSnap: 0.25, zoomDelta: 0.5, worldCopyJump: false,
+  maxBounds: L.latLngBounds([[-85, -230], [85, 250]]), maxBoundsViscosity: 1});
+// Sin zoom: el mundo centrado y fijo. Con zoom: se puede mover.
+let minZ = 2;
+function lock() {
+  if (map.getZoom() <= minZ + 0.01) {
+    map.dragging.disable();
+    if (!map.getCenter().equals(WORLD.getCenter(), 0.5)) map.setView(WORLD.getCenter(), minZ, {animate: false});
+  } else map.dragging.enable();
+}
+function home() {
+  map.setMinZoom(0);
+  minZ = map.getBoundsZoom(WORLD, false);
+  map.setMinZoom(minZ);
+  map.setView(WORLD.getCenter(), minZ, {animate: false});
+  lock();
+}
+map.on('zoomend', lock);
+map.on('resize', home);
+home();
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18, attribution: '&copy; OpenStreetMap'
 }).addTo(map);
@@ -118,18 +139,11 @@ function add(r, fresh) {
     $('toast').classList.add('on'); clearTimeout(add.t); add.t = setTimeout(() => $('toast').classList.remove('on'), 5000);
   }
 }
-function fit() {
-  const pts = [...seen.values()].map(r => [r.lat, r.lng]);
-  if (pts.length > 1) map.fitBounds(pts, {padding: [70, 70], maxZoom: 5});
-  else if (pts.length === 1) map.setView(pts[0], 4);
-}
-
 async function load(fresh) {
   const {data, error} = await sb.from(C.TABLA).select('*').order('created_at', {ascending: true});
   if (error) { console.error(error); return; }
   const before = seen.size;
   data.forEach(r => add(r, fresh && before > 0));
-  if (!before && data.length) fit();
 }
 load(false);
 
@@ -149,7 +163,7 @@ setInterval(() => {
 
 document.addEventListener('keydown', e => {
   if (e.key === 'f') document.documentElement.requestFullscreen?.();
-  if (e.key === 'r') fit();
+  if (e.key === 'r') home();
 });
 }
 </script>

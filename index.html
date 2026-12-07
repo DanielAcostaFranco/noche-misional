@@ -118,7 +118,27 @@ const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
 const $ = id => document.getElementById(id);
 let pick = null, fotoBlob = null;
 
-const map = L.map('map', {worldCopyJump: true}).setView([20, -40], 2);
+const WORLD = L.latLngBounds([[-58, -170], [78, 190]]);
+const map = L.map('map', {zoomControl: true, zoomSnap: 0.25, zoomDelta: 0.5, worldCopyJump: false,
+  maxBounds: L.latLngBounds([[-85, -230], [85, 250]]), maxBoundsViscosity: 1});
+// Sin zoom: el mundo centrado y fijo. Con zoom: se puede mover.
+let minZ = 2;
+function lock() {
+  if (map.getZoom() <= minZ + 0.01) {
+    map.dragging.disable();
+    if (!map.getCenter().equals(WORLD.getCenter(), 0.5)) map.setView(WORLD.getCenter(), minZ, {animate: false});
+  } else map.dragging.enable();
+}
+function home() {
+  map.setMinZoom(0);
+  minZ = map.getBoundsZoom(WORLD, false);
+  map.setMinZoom(minZ);
+  map.setView(WORLD.getCenter(), minZ, {animate: false});
+  lock();
+}
+map.on('zoomend', lock);
+map.on('resize', home);
+home();
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18, attribution: '&copy; OpenStreetMap'
 }).addTo(map);
@@ -215,7 +235,7 @@ $('otra').onclick = () => {
   $('f').reset(); pick = null; fotoBlob = null; map.removeLayer(pin);
   $('prev').style.backgroundImage = ''; $('prev').textContent = '☺'; $('cnt').textContent = '0';
   $('chosen').textContent = 'Aún no has elegido un lugar.';
-  $('done').hidden = true; $('f').hidden = false; map.setView([20, -40], 2);
+  $('done').hidden = true; $('f').hidden = false; home();
 };
 }
 </script>
