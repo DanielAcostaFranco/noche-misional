@@ -144,10 +144,11 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 }).addTo(map);
 const pin = L.circleMarker([0, 0], {radius: 10, color: '#fff', weight: 3, fillColor: '#B8893A', fillOpacity: 1});
 
+const ver = lng => lng < -170 ? lng + 360 : lng; // Samoa, Tonga: lado derecho del mapa
 function setPick(lat, lng, label) {
   lng = ((lng + 540) % 360) - 180;
   pick = {lat, lng, label: label || pick?.label || ''};
-  pin.setLatLng([lat, lng]).addTo(map);
+  pin.setLatLng([lat, ver(lng)]).addTo(map);
   $('chosen').textContent = '📍 ' + (pick.label || `Punto elegido (${lat.toFixed(2)}, ${lng.toFixed(2)})`);
 }
 map.on('click', e => setPick(e.latlng.lat, e.latlng.lng, ''));
@@ -168,7 +169,7 @@ async function buscar() {
         const short = d.display_name.split(',').map(s => s.trim());
         const label = short.length > 2 ? short[0] + ', ' + short[short.length - 1] : d.display_name;
         setPick(+d.lat, +d.lon, label);
-        map.setView([+d.lat, +d.lon], 6);
+        map.setView([+d.lat, ver(+d.lon)], 6);
         $('res').innerHTML = '';
       };
       li.appendChild(b); $('res').appendChild(li);
