@@ -28,3 +28,26 @@ on conflict (id) do nothing;
 
 create policy "cualquiera sube su selfie" on storage.objects
   for insert to anon, authenticated with check (bucket_id = 'selfies');
+
+-- Admin: quitar o restaurar registros del mapa con una clave.
+-- Solo se guarda el hash sha256 de la clave, en un esquema que la API no expone.
+create schema if not exists privado;
+revoke all on schema privado from public, anon, authenticated;
+create table if not exists privado.admin (clave_hash text not null);
+-- insert into privado.admin values ('<sha256 de la clave>');
+
+-- Con registro null solo comprueba la clave.
+create or replace function public.admin_mapa(clave text, registro uuid default null, mostrar boolean default false)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from privado.admin
+                 where clave_hash = encode(sha256(convert_to(clave, 'UTF8')), 'hex')) then
+    perform pg_sleep(0.5);
+    return false;
+  end if;
+  if registro is null then return true; end if;
+  update public.mapa_misional set visible = mostrar where id = registro;
+  return found;
+end $$;
+revoke all on function public.admin_mapa(text, uuid, boolean) from public;
+grant execute on function public.admin_mapa(text, uuid, boolean) to anon, authenticated;

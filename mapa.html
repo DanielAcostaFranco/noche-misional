@@ -44,6 +44,21 @@ aside h2{margin:0;padding:16px 20px 10px;font-size:20px;color:var(--navy)}
 .toast{position:absolute;right:18px;top:18px;z-index:600;background:var(--navy);border:2px solid var(--gold);border-radius:12px;padding:10px 16px;font-weight:600;opacity:0;transform:translateY(-8px);transition:.4s}
 .toast.on{opacity:1;transform:none}
 .mapbox{position:relative;min-height:0}
+.del,.adm button{font:600 14px Figtree,sans-serif;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+.del{display:none;margin-top:10px;background:#a32626;color:#fff}
+.admin .del{display:inline-block}
+.admin #board{overflow-y:auto}
+.admbar{display:none;align-items:center;gap:10px;padding:0 20px 12px;font-size:14px}
+.admin .admbar{display:flex}
+.admbar button,.adm button{background:var(--navy);color:#fff}
+.admbar button{font:600 14px Figtree,sans-serif;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+.admbar span{flex:1}
+.adm{border:0;border-radius:14px;padding:22px;width:min(340px,90vw);font:16px/1.45 Figtree,sans-serif;color:#1d232b}
+.adm::backdrop{background:rgba(10,20,35,.6)}
+.adm label{font-weight:600;display:block;margin-bottom:8px}
+.adm input{width:100%;font:inherit;padding:10px;border:1px solid #9aa5b1;border-radius:8px}
+.adm p{margin:8px 0;min-height:1.4em;color:#a32626;font-size:14px}
+.adm .x{background:#e6e9ed;color:#1d232b;margin-right:8px}
 @media(max-width:800px){.wrap{grid-template-columns:1fr;grid-template-rows:60vh auto}body{overflow:auto}.qr{display:none}}
 @media(prefers-reduced-motion:reduce){.card.new,.mk.new{animation:none}}
 </style>
@@ -67,9 +82,17 @@ aside h2{margin:0;padding:16px 20px 10px;font-size:20px;color:var(--navy)}
   </div>
   <aside>
     <h2>Lo que significó mi misión</h2>
+    <div class="admbar"><span id="admMsg">Modo admin</span><button id="undo" hidden>Deshacer</button><button id="admOut">Salir</button></div>
     <div id="board"><div id="track"><p class="empty">Esperando a los primeros misioneros…</p></div></div>
   </aside>
 </div>
+
+<dialog class="adm" id="adm"><form id="admForm">
+  <label for="clave">Clave de admin</label>
+  <input id="clave" type="password" autocomplete="current-password" required>
+  <p id="admErr" role="alert"></p>
+  <button type="button" class="x" id="admNo">Cancelar</button><button>Entrar</button>
+</form></dialog>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -82,7 +105,7 @@ const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const photo = p => p ? sb.storage.from(C.BUCKET).getPublicUrl(p).data.publicUrl : '';
-const seen = new Map();
+const seen = new Map(), marks = new Map();
 
 try { new QRCode($('qr'), {text: new URL('./', location.href).href, width: 264, height: 264, colorDark: '#1F3A5F'}); } catch (e) {}
 
@@ -114,13 +137,13 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 function addMarker(r, fresh) {
   const icon = L.divIcon({className: '', iconSize: [46, 46], iconAnchor: [23, 23],
     html: `<div class="mk${fresh ? ' new' : ''}">${r.foto_path ? `<img src="${esc(photo(r.foto_path))}" alt="">` : ''}</div>`});
-  L.marker([r.lat, r.lng], {icon}).addTo(map)
-    .bindPopup(`<b>${esc(r.nombre)}</b><br>${esc(r.mision)}${r.frase ? `<br><i>“${esc(r.frase)}”</i>` : ''}`);
+  marks.set(r.id, L.marker([r.lat, r.lng], {icon}).addTo(map)
+    .bindPopup(`<b>${esc(r.nombre)}</b><br>${esc(r.mision)}${r.frase ? `<br><i>“${esc(r.frase)}”</i>` : ''}`));
 }
 function cardHTML(r, fresh) {
-  return `<div class="card${fresh ? ' new' : ''}">${r.foto_path ? `<img src="${esc(photo(r.foto_path))}" alt="">` : '<div></div>'}
+  return `<div class="card${fresh ? ' new' : ''}" data-id="${esc(r.id)}">${r.foto_path ? `<img src="${esc(photo(r.foto_path))}" alt="">` : '<div></div>'}
     <div><div class="n">${esc(r.nombre)}</div><div class="m">${esc(r.mision)}${r.lugar ? ' · ' + esc(r.lugar) : ''}</div>
-    ${r.frase ? `<q>${esc(r.frase)}</q>` : ''}</div></div>`;
+    ${r.frase ? `<q>${esc(r.frase)}</q>` : ''}<button class="del" aria-label="Borrar a ${esc(r.nombre)}">Borrar</button></div></div>`;
 }
 function stats() {
   $('nMis').textContent = seen.size;
@@ -139,22 +162,75 @@ function add(r, fresh) {
     $('toast').classList.add('on'); clearTimeout(add.t); add.t = setTimeout(() => $('toast').classList.remove('on'), 5000);
   }
 }
+const EMPTY = $('track').innerHTML;
+function drop(id) {
+  if (!seen.delete(id)) return;
+  marks.get(id)?.remove(); marks.delete(id);
+  $('track').querySelector(`[data-id="${id}"]`)?.remove();
+  if (!seen.size) $('track').innerHTML = EMPTY;
+  stats();
+}
 async function load(fresh) {
+  const had = [...seen.keys()];
   const {data, error} = await sb.from(C.TABLA).select('*').order('created_at', {ascending: true});
   if (error) { console.error(error); return; }
-  const before = seen.size;
+  const before = seen.size, now = new Set(data.map(r => r.id));
+  had.forEach(id => { if (!now.has(id)) drop(id); });
   data.forEach(r => add(r, fresh && before > 0));
 }
 load(false);
 
 // En vivo: escucha nuevos registros; si se corta, vuelve a pedir cada 20 s
-sb.channel('mapa').on('postgres_changes', {event: 'INSERT', schema: 'public', table: C.TABLA},
+const canal = sb.channel('mapa');
+canal.on('broadcast', {event: 'cambio'}, () => load(false)).on('postgres_changes', {event: 'INSERT', schema: 'public', table: C.TABLA},
   p => { add(p.new, true); }).subscribe();
 setInterval(() => load(true), 20000);
+
+// Modo admin: tecla A, o abrir mapa.html#admin. La clave se comprueba en la base de datos.
+let clave = '', last = null;
+const rpc = args => sb.rpc('admin_mapa', args);
+function setAdmin(k) {
+  clave = k; document.body.classList.toggle('admin', !!k);
+  try { k ? sessionStorage.setItem('admin', k) : sessionStorage.removeItem('admin'); } catch (e) {}
+  last = null; $('undo').hidden = true; $('admMsg').textContent = 'Modo admin'; $('board').scrollTop = 0;
+}
+function ask() { if (clave || $('adm').open) return; $('admErr').textContent = ''; $('clave').value = ''; $('adm').showModal(); }
+$('admNo').onclick = () => $('adm').close();
+$('admOut').onclick = () => { setAdmin(''); if (location.hash) history.replaceState(null, '', location.pathname); };
+$('admForm').onsubmit = async e => {
+  e.preventDefault();
+  const k = $('clave').value.trim();
+  const {data, error} = await rpc({clave: k});
+  if (error) $('admErr').textContent = 'No hay conexión. Intenta otra vez.';
+  else if (!data) $('admErr').textContent = 'Esa clave no es correcta.';
+  else { setAdmin(k); $('adm').close(); }
+};
+$('track').addEventListener('click', async e => {
+  const b = e.target.closest('.del'); if (!b) return;
+  const id = b.closest('.card').dataset.id, r = seen.get(id);
+  b.disabled = true;
+  const {data, error} = await rpc({clave, registro: id, mostrar: false});
+  if (error || !data) { b.disabled = false; $('admMsg').textContent = 'No se pudo borrar. Intenta otra vez.'; return; }
+  drop(id); last = id; $('undo').hidden = false; $('admMsg').textContent = `Se borró a ${r.nombre}`;
+  canal.send({type: 'broadcast', event: 'cambio', payload: {}});
+});
+$('undo').onclick = async () => {
+  const {data, error} = await rpc({clave, registro: last, mostrar: true});
+  if (error || !data) { $('admMsg').textContent = 'No se pudo deshacer. Intenta otra vez.'; return; }
+  last = null; $('undo').hidden = true; $('admMsg').textContent = 'Registro restaurado';
+  load(false); canal.send({type: 'broadcast', event: 'cambio', payload: {}});
+};
+(async () => {
+  let k = ''; try { k = sessionStorage.getItem('admin') || ''; } catch (e) {}
+  if (k && (await rpc({clave: k})).data) setAdmin(k);
+  else if (location.hash === '#admin') ask();
+})();
+addEventListener('hashchange', () => { if (location.hash === '#admin') ask(); });
 
 // Desplazamiento lento del tablero
 const board = $('board'); let y = 0, dir = 1;
 setInterval(() => {
+  if (clave) { y = 0; $('track').style.transform = ''; return; }
   const max = $('track').scrollHeight - board.clientHeight;
   if (max <= 0) { y = 0; $('track').style.transform = ''; return; }
   y += dir * 0.6; if (y >= max + 40) dir = -1; if (y <= -40) dir = 1;
@@ -162,6 +238,8 @@ setInterval(() => {
 }, 40);
 
 document.addEventListener('keydown', e => {
+  if (e.target.closest?.('input') || e.metaKey || e.ctrlKey) return;
+  if (e.key === 'a') { e.preventDefault(); ask(); }
   if (e.key === 'f') document.documentElement.requestFullscreen?.();
   if (e.key === 'r') home();
 });
