@@ -34,9 +34,13 @@ aside h2{margin:0;padding:16px 20px 10px;font-size:20px;color:var(--navy)}
 .card.new{animation:glow 2.4s ease-out}
 @keyframes glow{0%{box-shadow:0 0 0 6px var(--gold)}100%{box-shadow:0 2px 10px rgba(31,58,95,.12)}}
 .empty{padding:20px;color:#6a6a6a}
-.mk{width:46px;height:46px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);background:var(--gold);overflow:hidden}
+.mk{width:var(--mk,46px);height:var(--mk,46px);margin:calc(var(--mk,46px)/-2);border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);background:var(--gold);overflow:hidden}
 .mk.new{animation:pop 1.4s ease-out}
 @keyframes pop{0%{transform:scale(2.2)}60%{transform:scale(.9)}100%{transform:scale(1)}}
+.settle .leaflet-marker-icon{transition:transform .7s ease-out}
+.leaflet-overlay-pane path{animation:hilo .9s ease-in}
+@keyframes hilo{0%,60%{opacity:0}100%{opacity:1}}
+.tour{font:600 14px Figtree,sans-serif;background:#fff;color:var(--navy);border:2px solid rgba(0,0,0,.2);border-radius:8px;padding:8px 12px;cursor:pointer;margin:0 18px!important}
 .qr{position:absolute;left:18px;bottom:18px;z-index:500;background:#fff;color:var(--navy);border-radius:14px;padding:12px 12px 8px;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.25);font-weight:700;font-size:14px}
 .qr #qr img,.qr #qr canvas{display:block;width:132px;height:132px}
 .leaflet-control-zoom{margin:18px!important}
@@ -60,7 +64,7 @@ aside h2{margin:0;padding:16px 20px 10px;font-size:20px;color:var(--navy)}
 .adm p{margin:8px 0;min-height:1.4em;color:#a32626;font-size:14px}
 .adm .x{background:#e6e9ed;color:#1d232b;margin-right:8px}
 @media(max-width:800px){.wrap{grid-template-columns:1fr;grid-template-rows:60vh auto}body{overflow:auto}.qr{display:none}}
-@media(prefers-reduced-motion:reduce){.card.new,.mk.new{animation:none}}
+@media(prefers-reduced-motion:reduce){.card.new,.mk.new,.leaflet-overlay-pane path{animation:none}.settle .leaflet-marker-icon{transition:none}}
 </style>
 </head>
 <body>
@@ -112,6 +116,8 @@ try { new QRCode($('qr'), {text: new URL('./', location.href).href, width: 264, 
 const WORLD = L.latLngBounds([[-58, -170], [78, 190]]);
 const map = L.map('map', {zoomControl: true, zoomSnap: 0.25, zoomDelta: 0.5, worldCopyJump: false,
   maxBounds: L.latLngBounds([[-85, -230], [85, 250]]), maxBoundsViscosity: 1});
+const hilos = L.layerGroup().addTo(map);
+let spreadT;
 // Sin zoom: el mundo centrado y fijo. Con zoom: se puede mover.
 let minZ = 2;
 function lock() {
@@ -127,18 +133,62 @@ function home() {
   map.setView(WORLD.getCenter(), minZ, {animate: false});
   lock();
 }
-map.on('zoomend', lock);
-map.on('resize', home);
+map.on('zoomend', () => { lock(); spread(); });
+map.on('resize', () => { home(); spread(); });
 home();
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18, attribution: '&copy; OpenStreetMap'
 }).addTo(map);
 
 function addMarker(r, fresh) {
-  const icon = L.divIcon({className: '', iconSize: [46, 46], iconAnchor: [23, 23],
+  const icon = L.divIcon({className: '', iconSize: [0, 0], iconAnchor: [0, 0],
     html: `<div class="mk${fresh ? ' new' : ''}">${r.foto_path ? `<img src="${esc(photo(r.foto_path))}" alt="">` : ''}</div>`});
   marks.set(r.id, L.marker([r.lat, r.lng], {icon}).addTo(map)
     .bindPopup(`<b>${esc(r.nombre)}</b><br>${esc(r.mision)}${r.frase ? `<br><i>“${esc(r.frase)}”</i>` : ''}`));
+}
+// Separa las fotos encimadas y une cada una con su lugar real. Se recalcula con cada zoom o registro.
+function spreadSoon() { clearTimeout(spreadT); spreadT = setTimeout(spread, 0); }
+function spread() {
+  hilos.clearLayers();
+  const n = seen.size; if (!n) return;
+  const z = map.getZoom(), box = map.getSize(), vista = map.getBounds();
+  // Entre menos fotos haya en pantalla, más grandes se ven
+  const aqui = [...seen.values()].filter(r => vista.contains([r.lat, r.lng])).length || 1;
+  const size = Math.round(Math.max(28, Math.min(z > minZ + 0.01 ? 72 : 46, Math.sqrt(box.x * box.y * 0.1 / aqui))));
+  $('map').style.setProperty('--mk', size + 'px');
+  const gap = size + 3, pts = [...seen.values()].map((r, i) => {
+    const a = map.project([r.lat, r.lng], z), t = i * 2.39996; // ángulo distinto para quienes están en el mismo punto
+    return {id: r.id, a, x: a.x + Math.cos(t), y: a.y + Math.sin(t)};
+  });
+  const full = z <= minZ + 0.01, o = map.getPixelBounds().min, m = size / 2 + 4;
+  for (let k = 0; k < 400; k++) {
+    let moved = false;
+    if (k < 250) for (const p of pts) { p.x += (p.a.x - p.x) * 0.03; p.y += (p.a.y - p.y) * 0.03; }
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const p = pts[i], q = pts[j], dx = q.x - p.x, dy = q.y - p.y;
+      if (Math.abs(dx) >= gap || Math.abs(dy) >= gap) continue;
+      const d = Math.hypot(dx, dy) || 0.01;
+      if (d >= gap - 0.1) continue;
+      const f = (gap - d) / d / 2; moved = true;
+      p.x -= dx * f; p.y -= dy * f; q.x += dx * f; q.y += dy * f;
+    }
+    if (full) for (const p of pts) {
+      p.x = Math.max(o.x + m, Math.min(o.x + box.x - m, p.x));
+      p.y = Math.max(o.y + m, Math.min(o.y + box.y - m, p.y));
+    }
+    if (k >= 250 && !moved) break;
+  }
+  const pane = map.getPanes().markerPane;
+  pane.classList.add('settle'); clearTimeout(spread.t); spread.t = setTimeout(() => pane.classList.remove('settle'), 750);
+  for (const p of pts) {
+    const r = seen.get(p.id), far = Math.hypot(p.x - p.a.x, p.y - p.a.y) > size / 2;
+    const pos = map.unproject([p.x, p.y], z);
+    marks.get(p.id)?.setLatLng(pos);
+    if (far) {
+      L.polyline([[r.lat, r.lng], pos], {color: '#1F3A5F', weight: 1.5, opacity: 0.75, interactive: false}).addTo(hilos);
+      L.circleMarker([r.lat, r.lng], {radius: 3.5, color: '#fff', weight: 1, fillColor: '#B8893A', fillOpacity: 1, interactive: false}).addTo(hilos);
+    }
+  }
 }
 function cardHTML(r, fresh) {
   return `<div class="card${fresh ? ' new' : ''}" data-id="${esc(r.id)}">${r.foto_path ? `<img src="${esc(photo(r.foto_path))}" alt="">` : '<div></div>'}
@@ -153,11 +203,12 @@ function stats() {
 function add(r, fresh) {
   if (!r || seen.has(r.id)) return;
   seen.set(r.id, r);
-  addMarker(r, fresh);
+  addMarker(r, fresh); spreadSoon();
   const t = $('track'); t.querySelector('.empty')?.remove();
   t.insertAdjacentHTML('afterbegin', cardHTML(r, fresh));
   stats();
   if (fresh) {
+    tourNew(r);
     $('toast').textContent = `¡${r.nombre} sirvió en ${r.lugar || r.mision}!`;
     $('toast').classList.add('on'); clearTimeout(add.t); add.t = setTimeout(() => $('toast').classList.remove('on'), 5000);
   }
@@ -168,7 +219,7 @@ function drop(id) {
   marks.get(id)?.remove(); marks.delete(id);
   $('track').querySelector(`[data-id="${id}"]`)?.remove();
   if (!seen.size) $('track').innerHTML = EMPTY;
-  stats();
+  stats(); spreadSoon();
 }
 async function load(fresh) {
   const had = [...seen.keys()];
@@ -227,6 +278,54 @@ $('undo').onclick = async () => {
 })();
 addEventListener('hashchange', () => { if (location.hash === '#admin') ask(); });
 
+// Recorrido: mundo completo, luego cada zona con gente. Si alguien se registra, vuela a su lugar.
+// Se pausa 45 s si alguien mueve el mapa. Tecla T o el botón: encender / apagar.
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let tourOn = innerWidth > 800, tourT, stop = -1, quiet = 0, nuevo = null, showing = 0;
+map.on('zoomstart', () => map.getPanes().markerPane.classList.remove('settle'));
+function zonas() {
+  const g = [];
+  for (const r of seen.values()) {
+    let best = null, bd = 13;
+    for (const c of g) { const d = Math.hypot(c.lat - r.lat, c.lng - r.lng); if (d < bd) { bd = d; best = c; } }
+    if (!best) { best = {lat: r.lat, lng: r.lng, ids: [], pts: []}; g.push(best); }
+    best.ids.push(r.id); best.pts.push([r.lat, r.lng]);
+    best.lat += (r.lat - best.lat) / best.pts.length; best.lng += (r.lng - best.lng) / best.pts.length;
+  }
+  return g.sort((a, b) => a.lng - b.lng);
+}
+function tourLater(ms) { clearTimeout(tourT); tourT = setTimeout(tour, ms); }
+function tour() {
+  if (!tourOn) return;
+  const wait = quiet - Date.now();
+  if (wait > 0) return tourLater(wait);
+  if (clave || !seen.size || $('adm').open) return tourLater(3000);
+  const g = zonas(); let z = null;
+  if (nuevo) { z = g.find(c => c.ids.includes(nuevo)); showing = Date.now(); nuevo = null; if (z) stop = g.indexOf(z); }
+  else { stop = stop + 1 >= g.length ? -1 : stop + 1; z = g[stop]; }
+  map.closePopup();
+  const anim = calm ? {animate: false} : {duration: 3};
+  if (z) map.flyToBounds(L.latLngBounds(z.pts), {paddingTopLeft: [190, 90], paddingBottomRight: [90, 90], maxZoom: Math.max(5, minZ + 2), ...anim});
+  else map.flyTo(WORLD.getCenter(), minZ, anim);
+  tourLater(12000);
+}
+// Si llegan varios seguidos, deja al menos 7 s para ver a cada zona
+function tourNew(r) { nuevo = r.id; if (tourOn) tourLater(Math.max(300, 7000 - (Date.now() - showing))); }
+const btn = L.DomUtil.create('button', 'tour leaflet-control');
+function setTour(on) {
+  tourOn = on; quiet = 0; btn.textContent = on ? 'Pausar recorrido' : 'Iniciar recorrido';
+  if (on) tourLater(300); else { clearTimeout(tourT); map.stop(); }
+}
+btn.type = 'button'; btn.onclick = () => setTour(!tourOn);
+L.DomEvent.disableClickPropagation(btn);
+const ctl = L.control({position: 'topleft'}); ctl.onAdd = () => btn; ctl.addTo(map);
+btn.textContent = tourOn ? 'Pausar recorrido' : 'Iniciar recorrido';
+if (tourOn) tourLater(8000);
+['mousedown', 'wheel', 'touchstart'].forEach(ev => $('map').addEventListener(ev, e => {
+  if (btn.contains(e.target)) return;
+  quiet = Date.now() + 45000; if (tourOn) tourLater(45000);
+}, {passive: true, capture: true}));
+
 // Desplazamiento lento del tablero
 const board = $('board'); let y = 0, dir = 1;
 setInterval(() => {
@@ -241,7 +340,8 @@ document.addEventListener('keydown', e => {
   if (e.target.closest?.('input') || e.metaKey || e.ctrlKey) return;
   if (e.key === 'a') { e.preventDefault(); ask(); }
   if (e.key === 'f') document.documentElement.requestFullscreen?.();
-  if (e.key === 'r') home();
+  if (e.key === 'r') { quiet = Date.now() + 45000; home(); }
+  if (e.key === 't') setTour(!tourOn);
 });
 }
 </script>
